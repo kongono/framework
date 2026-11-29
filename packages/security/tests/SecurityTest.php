@@ -369,6 +369,90 @@ final class SecurityTest extends TestCase
         self::assertSame('budget-exceeded', $budgetRes->getHeaderLine('X-Kongono-Shield'));
     }
 
+    public function testAiThreatShieldNegotiatesBrowserHtmlAndSupportsAllowList(): void
+    {
+        $cache = new MemoryCache();
+        $shield = new AiThreatShieldMiddleware(
+            cache: $cache,
+            banSeconds: 300,
+            maxProbesPerWindow: 2,
+            maxCostUnitsPerWindow: 10,
+            allowList: ['127.0.0.1', '::1'],
+        );
+
+        $app = App::create(__DIR__)->middleware($shield);
+        $app->router()->get('/login', static fn(): Response => Response::html('<h1>Login</h1>'));
+
+        // Allowlisted loopback client bypasses shield traps cleanly in local development
+        $localRes = $app->handle(Request::create('GET', '/.env', serverParams: ['REMOTE_ADDR' => '127.0.0.1']));
+        self::assertSame(404, $localRes->getStatusCode());
+        self::assertSame('allowlisted', $localRes->getHeaderLine('X-Kongono-Shield'));
+        self::assertFalse($shield->isBanned('127.0.0.1'));
+
+        // Non-allowlisted browser client gets a clean HTML 403 page instead of raw JSON
+        $attackerIp = '203.0.113.77';
+        $shield->ban($attackerIp, 'honeypot_path:/.env');
+        $browserRes = $app->handle(Request::create(
+            'GET',
+            '/login',
+            headers: ['Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'],
+            serverParams: ['REMOTE_ADDR' => $attackerIp],
+        ));
+        self::assertSame(403, $browserRes->getStatusCode());
+        self::assertStringContainsString('text/html', $browserRes->getHeaderLine('Content-Type'));
+        self::assertSame('300', $browserRes->getHeaderLine('Retry-After'));
+        self::assertSame('no-store', $browserRes->getHeaderLine('Cache-Control'));
+        $html = (string) $browserRes->getBody();
+        self::assertStringContainsString('KGN-SHIELD-403', $html);
+        self::assertStringContainsString('Access Temporarily Restricted', $html);
+        self::assertStringNotContainsString('honeypot_path', $html);
+
+        // API / XHR clients still receive lightweight JSON even if Accept includes text/html
+        $apiRes = $app->handle(Request::create(
+            'GET',
+            '/login',
+            headers: ['Accept' => 'application/json, text/html;q=0.8'],
+            serverParams: ['REMOTE_ADDR' => $attackerIp],
+        ));
+        self::assertSame(403, $apiRes->getStatusCode());
+        self::assertStringContainsString('application/json', $apiRes->getHeaderLine('Content-Type'));
+
+        $xhrRes = $app->handle(Request::create(
+            'GET',
+            '/login',
+            headers: ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest'],
+            serverParams: ['REMOTE_ADDR' => $attackerIp],
+        ));
+        self::assertStringContainsString('application/json', $xhrRes->getHeaderLine('Content-Type'));
+
+        // Browser 429 compute budget exceeded also renders HTML
+        $budgetIp = '203.0.113.88';
+        $shield->recordCostUnits($budgetIp, 10);
+        $budgetHtml = $app->handle(Request::create(
+            'GET',
+            '/login',
+            headers: ['Accept' => 'text/html'],
+            serverParams: ['REMOTE_ADDR' => $budgetIp],
+        ));
+        self::assertSame(429, $budgetHtml->getStatusCode());
+        self::assertStringContainsString('text/html', $budgetHtml->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('KGN-SHIELD-BUDGET-429', (string) $budgetHtml->getBody());
+
+        // Custom HTML renderer hook works cleanly
+        $customShield = new AiThreatShieldMiddleware(
+            cache: $cache,
+            htmlRenderer: static fn(int $status, string $code, string $msg, int $retry): string => "<custom>{$status}:{$code}:{$retry}</custom>",
+        );
+        $customApp = App::create(__DIR__)->middleware($customShield);
+        $customRes = $customApp->handle(Request::create(
+            'GET',
+            '/login',
+            headers: ['Accept' => 'text/html'],
+            serverParams: ['REMOTE_ADDR' => $attackerIp],
+        ));
+        self::assertSame('<custom>403:KGN-SHIELD-403:900</custom>', (string) $customRes->getBody());
+    }
+
     public function testSafeHttpClientRequestManyEnforcesSsrfFailClosedUpfront(): void
     {
         $client = new SafeHttpClient(dnsResolver: static fn(string $host): array => match ($host) {
