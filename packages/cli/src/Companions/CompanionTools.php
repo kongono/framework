@@ -8,6 +8,7 @@ use Kongono\Ai\ToolCall;
 use Kongono\Ai\ToolDefinition;
 use Kongono\Cli\Context\ProjectContext;
 use Kongono\Cli\Knowledge\KongonoKnowledgeIndex;
+use Kongono\Core\Diagnostics\SecretScrubber;
 
 /**
  * Shared read-only, secret-scrubbed inspection toolset for Chie and Hantei:
@@ -83,9 +84,9 @@ final readonly class CompanionTools
         ];
     }
 
-    public static function execute(ToolCall $call, ProjectContext $context): string
+    public static function execute(ToolCall $call, ProjectContext $context, ?bool $strictRedaction = null): string
     {
-        return match ($call->name) {
+        $raw = match ($call->name) {
             'list_files' => implode("\n", $context->listFiles()),
             'inspect_graph' => null !== $context->graph ? $context->graph->toJson() : '{"graph":null}',
             'inspect_schema' => json_encode($context->inspectSchema(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
@@ -94,6 +95,8 @@ final readonly class CompanionTools
             'search_kongono_docs' => self::execSearchDocs($call),
             default => 'Error: unknown tool.',
         };
+
+        return SecretScrubber::scrubForAi($raw, $strictRedaction);
     }
 
     private static function execSearchDocs(ToolCall $call): string

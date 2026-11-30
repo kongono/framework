@@ -434,6 +434,9 @@ final readonly class EnvExampleGenerator
                 ['GROQ_API_KEY', ''],
                 ['OLLAMA_HOST', 'http://127.0.0.1:11434'],
                 ['OPENAI_API_KEY', ''],
+                ['KONGONO_AI_LOCAL_ONLY', '1'],
+                ['KONGONO_AI_REDACT_STRICT', '1'],
+                ['KONGONO_AI_DISABLED', '1'],
             ];
             foreach ($aiProviders as $idx => [$aiKey, $aiPlaceholder]) {
                 $explicitlyUsed = isset($scan['keys'][$aiKey]);
@@ -445,7 +448,9 @@ final readonly class EnvExampleGenerator
                     required: $explicitlyUsed,
                     optionalCommented: !$explicitlyUsed,
                     source: 'integration:ai',
-                    comment: 0 === $idx ? 'Set any one AI provider for Oshie, Chie & Hantei:' : null,
+                    comment: 0 === $idx
+                        ? '100% optional AI companions (Oshie, Chie & Hantei — zero telemetry; use OLLAMA_HOST + KONGONO_AI_LOCAL_ONLY=1 to stay 100% offline):'
+                        : null,
                 );
             }
         }

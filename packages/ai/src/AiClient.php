@@ -30,6 +30,8 @@ final readonly class AiClient
 
     /**
      * Auto-configure an AiClient from environment variables:
+     *   - KONGONO_AI_DISABLED: 1/true to hard-disable all AI calls fail-closed
+     *   - KONGONO_AI_LOCAL_ONLY: 1/true to block all cloud providers (loopback Ollama only)
      *   - KONGONO_AI_PROVIDER: openai | anthropic | gemini | groq | ollama (optional override)
      *   - KONGONO_AI_MODEL: model override (optional)
      *   - KONGONO_AI_FALLBACK_PROVIDERS: optional comma-separated ordered failover list (e.g. "openai,groq,ollama")
@@ -46,6 +48,28 @@ final readonly class AiClient
             modelOverride: Config::env('KONGONO_AI_MODEL'),
             transport: $transport,
         );
+    }
+
+    /** Check whether `KONGONO_AI_DISABLED` hard-disables all AI calls. */
+    public static function isDisabledByEnv(): bool
+    {
+        $raw = strtolower(trim(Config::env('KONGONO_AI_DISABLED') ?? ''));
+
+        return in_array($raw, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    /** Check whether `KONGONO_AI_LOCAL_ONLY` restricts AI calls strictly to local loopback Ollama. */
+    public static function isLocalOnlyByEnv(): bool
+    {
+        $raw = strtolower(trim(Config::env('KONGONO_AI_LOCAL_ONLY') ?? ''));
+
+        return in_array($raw, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    /** Whether a provider name represents a local-only runtime (Ollama) rather than a cloud LLM API. */
+    public static function isLocalProvider(string $providerName): bool
+    {
+        return 'ollama' === strtolower(trim($providerName));
     }
 
     /**
@@ -89,6 +113,13 @@ final readonly class AiClient
         ?HttpTransportInterface $transport,
         bool $autoDetectFallbacks = false,
     ): self {
+        if (self::isDisabledByEnv()) {
+            throw new AiException(
+                'AI providers are disabled by KONGONO_AI_DISABLED=1. Unset or set KONGONO_AI_DISABLED=0 to enable optional AI features.',
+            );
+        }
+
+        $localOnly = self::isLocalOnlyByEnv();
         $selected = strtolower(trim($providerOverride ?? ''));
         $knownProviders = ['openai', 'anthropic', 'gemini', 'groq', 'ollama'];
         if ('' !== $selected && !in_array($selected, $knownProviders, true)) {
@@ -96,6 +127,12 @@ final readonly class AiClient
                 'Unknown AI provider "%s". Supported providers: %s.',
                 $selected,
                 implode(', ', $knownProviders),
+            ));
+        }
+        if ($localOnly && '' !== $selected && !self::isLocalProvider($selected)) {
+            throw new AiException(sprintf(
+                'Cloud AI provider "%s" is blocked by KONGONO_AI_LOCAL_ONLY=1. Only local Ollama (OLLAMA_HOST=http://127.0.0.1:11434) is permitted.',
+                $selected,
             ));
         }
         $cleanModel = null !== $modelOverride && '' !== trim($modelOverride) ? trim($modelOverride) : null;
@@ -120,9 +157,19 @@ final readonly class AiClient
                         implode(', ', $knownProviders),
                     ));
                 }
+                if ($localOnly && !self::isLocalProvider($name)) {
+                    throw new AiException(sprintf(
+                        'Cloud fallback AI provider "%s" is blocked by KONGONO_AI_LOCAL_ONLY=1. Only local Ollama is permitted.',
+                        $name,
+                    ));
+                }
                 if (!in_array($name, $order, true)) {
                     $order[] = $name;
                 }
+            }
+        } elseif ($localOnly) {
+            if (!in_array('ollama', $order, true)) {
+                $order[] = 'ollama';
             }
         } elseif ('' === $selected || ($autoDetectFallbacks && 'ollama' !== $selected)) {
             foreach ($knownProviders as $candidate) {
@@ -135,9 +182,12 @@ final readonly class AiClient
         /** @var list<AiProviderInterface> $providers */
         $providers = [];
         foreach ($order as $name) {
+            if ($localOnly && !self::isLocalProvider($name)) {
+                continue;
+            }
             $isPrimary = [] === $providers;
             $explicitlyRequested = $name === $selected;
-            $provider = self::buildProviderFromEnv($name, $isPrimary ? $cleanModel : null, $transport, $explicitlyRequested);
+            $provider = self::buildProviderFromEnv($name, $isPrimary ? $cleanModel : null, $transport, $explicitlyRequested, $localOnly);
             if (null === $provider) {
                 continue;
             }
@@ -149,6 +199,12 @@ final readonly class AiClient
         }
 
         if ([] === $providers) {
+            if ($localOnly) {
+                throw new AiException(
+                    'No local AI provider configured (KONGONO_AI_LOCAL_ONLY=1 blocks cloud providers). Set OLLAMA_HOST=http://127.0.0.1:11434 to use local Ollama.',
+                );
+            }
+
             throw new AiException(
                 'No AI provider configured. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST (e.g. http://127.0.0.1:11434).',
             );
@@ -166,6 +222,7 @@ final readonly class AiClient
         ?string $modelOverride,
         ?HttpTransportInterface $transport,
         bool $allowWithoutKey,
+        bool $localOnly = false,
     ): ?AiProviderInterface {
         if ('openai' === $name) {
             $key = Config::env('OPENAI_API_KEY');
@@ -210,11 +267,62 @@ final readonly class AiClient
             if (!$allowWithoutKey && (null === $host || '' === trim($host))) {
                 return null;
             }
+            $resolvedHost = null !== $host && '' !== trim($host) ? trim($host) : 'http://127.0.0.1:11434';
+            if ($localOnly && !self::isLoopbackUrl($resolvedHost)) {
+                throw new AiException(sprintf(
+                    'Remote OLLAMA_HOST "%s" is blocked by KONGONO_AI_LOCAL_ONLY=1. Only loopback hosts (127.0.0.1, localhost, ::1) are permitted.',
+                    $resolvedHost,
+                ));
+            }
 
-            return new OllamaProvider($modelOverride ?? 'qwen2.5-coder:7b', $host ?? 'http://127.0.0.1:11434', $transport);
+            return new OllamaProvider($modelOverride ?? 'qwen2.5-coder:7b', $resolvedHost, $transport);
         }
 
         return null;
+    }
+
+    private static function isLoopbackUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower($parts['scheme'] ?? '');
+        if ('http' !== $scheme && 'https' !== $scheme) {
+            return false;
+        }
+        $host = strtolower(trim($parts['host'] ?? '', '[]'));
+        if ('' === $host) {
+            return false;
+        }
+        if ('localhost' === $host || '::1' === $host || '127.0.0.1' === $host) {
+            return true;
+        }
+
+        return (bool) preg_match('/\A127\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\z/', $host);
+    }
+
+    private function assertEnvPolicyAllowsCall(): void
+    {
+        if (self::isDisabledByEnv()) {
+            throw new AiException(
+                'AI calls are disabled by KONGONO_AI_DISABLED=1. Unset or set KONGONO_AI_DISABLED=0 to enable optional AI features.',
+            );
+        }
+
+        if (self::isLocalOnlyByEnv()) {
+            $names = $this->provider instanceof FallbackProvider
+                ? $this->provider->providerNames()
+                : [$this->provider->name()];
+            foreach ($names as $providerName) {
+                if (!self::isLocalProvider($providerName)) {
+                    throw new AiException(sprintf(
+                        'Cloud AI provider "%s" is blocked by KONGONO_AI_LOCAL_ONLY=1. Only local Ollama is permitted.',
+                        $providerName,
+                    ));
+                }
+            }
+        }
     }
 
     public function providerName(): string
@@ -229,6 +337,8 @@ final readonly class AiClient
 
     public function chat(ChatRequest $request): ChatResponse
     {
+        $this->assertEnvPolicyAllowsCall();
+
         $caps = ExecutionCapabilities::current();
         if (null !== $caps) {
             if ($caps->noOutboundHttp) {
@@ -259,6 +369,8 @@ final readonly class AiClient
      */
     public function chatStream(ChatRequest $request, Closure $onDelta): ChatResponse
     {
+        $this->assertEnvPolicyAllowsCall();
+
         $caps = ExecutionCapabilities::current();
         if (null !== $caps) {
             if ($caps->noOutboundHttp) {

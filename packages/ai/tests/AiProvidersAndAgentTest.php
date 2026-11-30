@@ -1170,4 +1170,129 @@ final class AiProvidersAndAgentTest extends TestCase
             }
         }
     }
+
+    public function testAiDisabledAndLocalOnlyEnvLocksFailClosed(): void
+    {
+        $envKeys = [
+            'KONGONO_AI_DISABLED',
+            'KONGONO_AI_LOCAL_ONLY',
+            'KONGONO_AI_PROVIDER',
+            'KONGONO_AI_MODEL',
+            'KONGONO_AI_FALLBACK_PROVIDERS',
+            'KONGONO_OSHIE_PROVIDER',
+            'OPENAI_API_KEY',
+            'ANTHROPIC_API_KEY',
+            'GEMINI_API_KEY',
+            'GROQ_API_KEY',
+            'OLLAMA_HOST',
+        ];
+        $backupEnv = [];
+        $backupServer = [];
+        $backupGetEnv = [];
+        foreach ($envKeys as $k) {
+            $backupEnv[$k] = $_ENV[$k] ?? null;
+            $backupServer[$k] = $_SERVER[$k] ?? null;
+            $backupGetEnv[$k] = getenv($k);
+            unset($_ENV[$k], $_SERVER[$k]);
+            putenv($k);
+        }
+
+        $transport = new FakeTransport(new HttpResponse(200, json_encode([
+            'model' => 'qwen2.5-coder:7b',
+            'message' => ['role' => 'assistant', 'content' => 'Local reply'],
+            'prompt_eval_count' => 10,
+            'eval_count' => 5,
+        ], JSON_THROW_ON_ERROR)));
+
+        try {
+            // 1. KONGONO_AI_DISABLED=1 blocks fromEnv(), fromEnvForCompanion(), AND direct chat()/chatStream()
+            $_ENV['OPENAI_API_KEY'] = 'sk-openai-test-1234567890';
+            $_ENV['OLLAMA_HOST'] = 'http://127.0.0.1:11434';
+            $_ENV['KONGONO_AI_DISABLED'] = '1';
+            self::assertTrue(AiClient::isDisabledByEnv());
+
+            foreach ([
+                static fn(): mixed => AiClient::fromEnv($transport),
+                static fn(): mixed => AiClient::fromEnvForCompanion('oshie', $transport),
+                static fn(): mixed => (new AiClient(new OllamaProvider(transport: $transport)))->chat(new ChatRequest([Message::user('hi')])),
+                static fn(): mixed => (new AiClient(new OllamaProvider(transport: $transport)))->chatStream(new ChatRequest([Message::user('hi')]), static function (): void {}),
+            ] as $attempt) {
+                try {
+                    $attempt();
+                    self::fail('Expected KONGONO_AI_DISABLED=1 to block AI call.');
+                } catch (AiException $e) {
+                    self::assertStringContainsString('KONGONO_AI_DISABLED=1', $e->getMessage());
+                }
+            }
+
+            // 2. KONGONO_AI_LOCAL_ONLY=1 ignores cloud keys and selects ONLY local loopback Ollama
+            unset($_ENV['KONGONO_AI_DISABLED']);
+            $_ENV['KONGONO_AI_LOCAL_ONLY'] = '1';
+            self::assertTrue(AiClient::isLocalOnlyByEnv());
+
+            $localClient = AiClient::fromEnvForCompanion('chie', $transport);
+            self::assertSame('ollama', $localClient->providerName());
+            $localResp = $localClient->chat(new ChatRequest([Message::user('hi locally')]));
+            self::assertSame('Local reply', $localResp->text);
+
+            // 3. Explicit cloud provider or cloud fallback is rejected fail-closed
+            $_ENV['KONGONO_AI_PROVIDER'] = 'openai';
+            try {
+                AiClient::fromEnv($transport);
+                self::fail('Expected cloud provider to be blocked by KONGONO_AI_LOCAL_ONLY=1.');
+            } catch (AiException $e) {
+                self::assertStringContainsString('KONGONO_AI_LOCAL_ONLY=1', $e->getMessage());
+            }
+
+            unset($_ENV['KONGONO_AI_PROVIDER']);
+            $_ENV['KONGONO_AI_FALLBACK_PROVIDERS'] = 'ollama,openai';
+            try {
+                AiClient::fromEnv($transport);
+                self::fail('Expected cloud fallback provider to be blocked by KONGONO_AI_LOCAL_ONLY=1.');
+            } catch (AiException $e) {
+                self::assertStringContainsString('KONGONO_AI_LOCAL_ONLY=1', $e->getMessage());
+            }
+
+            // 4. Remote non-loopback OLLAMA_HOST is rejected under KONGONO_AI_LOCAL_ONLY=1
+            unset($_ENV['KONGONO_AI_FALLBACK_PROVIDERS']);
+            $_ENV['OLLAMA_HOST'] = 'https://ollama.remote.example.com';
+            try {
+                AiClient::fromEnv($transport);
+                self::fail('Expected remote OLLAMA_HOST to be blocked by KONGONO_AI_LOCAL_ONLY=1.');
+            } catch (AiException $e) {
+                self::assertStringContainsString('loopback', $e->getMessage());
+            }
+
+            // 5. Manually constructed FallbackProvider containing any cloud provider is blocked at chat() time
+            $_ENV['OLLAMA_HOST'] = 'http://127.0.0.1:11434';
+            $mixed = AiClient::withFallback(
+                new OllamaProvider(transport: $transport),
+                new OpenAiProvider('sk-test', transport: $transport),
+            );
+            try {
+                $mixed->chat(new ChatRequest([Message::user('should block')]));
+                self::fail('Expected mixed FallbackProvider with OpenAI to be blocked by KONGONO_AI_LOCAL_ONLY=1.');
+            } catch (AiException $e) {
+                self::assertStringContainsString('KONGONO_AI_LOCAL_ONLY=1', $e->getMessage());
+            }
+        } finally {
+            foreach ($envKeys as $k) {
+                if (null === $backupEnv[$k]) {
+                    unset($_ENV[$k]);
+                } else {
+                    $_ENV[$k] = $backupEnv[$k];
+                }
+                if (null === $backupServer[$k]) {
+                    unset($_SERVER[$k]);
+                } else {
+                    $_SERVER[$k] = $backupServer[$k];
+                }
+                if (false === $backupGetEnv[$k]) {
+                    putenv($k);
+                } else {
+                    putenv($k . '=' . $backupGetEnv[$k]);
+                }
+            }
+        }
+    }
 }

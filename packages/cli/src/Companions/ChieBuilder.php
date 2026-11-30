@@ -69,6 +69,37 @@ PROMPT;
     ) {}
 
     /**
+     * Build the exact scrubbed payload Chie would transmit for a build instruction without sending any network request.
+     * Static so developers can audit outbound context even before configuring an AI provider key.
+     *
+     * @return array{
+     *     companion: string,
+     *     privacy: array<string, mixed>,
+     *     system_prompt: string,
+     *     user_prompt: string,
+     *     tools_available: list<string>
+     * }
+     */
+    public static function previewPayload(
+        string $instruction,
+        ProjectContext $context,
+        ?AiClient $ai = null,
+        ?string $previousContext = null,
+        ?bool $strictRedaction = null,
+    ): array {
+        $guard = new PromptGuard();
+        $userPrompt = self::buildUserPrompt($instruction, $context, $guard, $previousContext, $strictRedaction);
+
+        return [
+            'companion' => 'chie',
+            'privacy' => CompanionPrivacyNotice::modeSummary($ai, $strictRedaction),
+            'system_prompt' => self::SYSTEM_PROMPT,
+            'user_prompt' => $userPrompt,
+            'tools_available' => CompanionTools::NAMES,
+        ];
+    }
+
+    /**
      * Plan (and optionally apply) a code generation task in the target Kongono project.
      *
      * @return array{
@@ -87,6 +118,7 @@ PROMPT;
         bool $apply = false,
         ?float $maxCostUsd = null,
         ?string $previousContext = null,
+        ?bool $strictRedaction = null,
     ): array {
         $cap = $maxCostUsd ?? CompanionTelemetry::maxCostFromEnv();
         $principal = new AgentPrincipal(
@@ -101,24 +133,11 @@ PROMPT;
         $tools = CompanionTools::definitions();
         $guard = new PromptGuard();
         $protectedSystem = $guard->buildProtectedSystemPrompt(self::SYSTEM_PROMPT);
-
-        $userParts = [
-            "Current project summary (untrusted repository contents):\n"
-                . $guard->wrapUntrusted(new UntrustedInput($context->promptSummary(), source: 'project_summary')),
-        ];
-        $knowledge = (new KongonoKnowledgeIndex())->formatContextForPrompt($instruction, limit: 2, maxChars: 3000);
-        if ('' !== $knowledge) {
-            $userParts[] = "Verified Kongono v1.20 reference & workflow recipes matching this task:\n" . $knowledge;
-        }
-        if (null !== $previousContext && '' !== trim($previousContext)) {
-            $userParts[] = "Previous Chie session context (untrusted prior plan):\n"
-                . $guard->wrapUntrusted(new UntrustedInput(substr(SecretScrubber::scrub($previousContext), 0, 6000), source: 'prior_session'));
-        }
-        $userParts[] = "Build task:\n" . $instruction;
+        $userPrompt = self::buildUserPrompt($instruction, $context, $guard, $previousContext, $strictRedaction);
 
         $messages = [
             Message::system($protectedSystem['prompt']),
-            Message::user(implode("\n\n", $userParts)),
+            Message::user($userPrompt),
         ];
 
         $runner = new AgentRunner($this->ai, $principal);
@@ -126,7 +145,7 @@ PROMPT;
         $receipt = $runner->run(
             $messages,
             $tools,
-            static fn(ToolCall $call): string => CompanionTools::execute($call, $context),
+            static fn(ToolCall $call): string => CompanionTools::execute($call, $context, $strictRedaction),
         );
         $durationMs = (hrtime(true) - $start) / 1_000_000;
 
@@ -150,6 +169,31 @@ PROMPT;
             'model' => $receipt->model,
             'telemetry' => $telemetry,
         ];
+    }
+
+    private static function buildUserPrompt(
+        string $instruction,
+        ProjectContext $context,
+        PromptGuard $guard,
+        ?string $previousContext,
+        ?bool $strictRedaction,
+    ): string {
+        $safeInstruction = SecretScrubber::scrubForAi($instruction, $strictRedaction);
+        $userParts = [
+            "Current project summary (untrusted repository contents):\n"
+                . $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
+        ];
+        $knowledge = (new KongonoKnowledgeIndex())->formatContextForPrompt($safeInstruction, limit: 2, maxChars: 3000);
+        if ('' !== $knowledge) {
+            $userParts[] = "Verified Kongono v1.20 reference & workflow recipes matching this task:\n" . $knowledge;
+        }
+        if (null !== $previousContext && '' !== trim($previousContext)) {
+            $userParts[] = "Previous Chie session context (untrusted prior plan):\n"
+                . $guard->wrapUntrusted(new UntrustedInput(substr(SecretScrubber::scrubForAi($previousContext, $strictRedaction), 0, 6000), source: 'prior_session'));
+        }
+        $userParts[] = "Build task:\n" . $safeInstruction;
+
+        return implode("\n\n", $userParts);
     }
 
     /**

@@ -845,7 +845,7 @@ final readonly class ProjectContext
     }
 
     /** Build a concise, secret-scrubbed summary prompt block describing the current Kongono project. */
-    public function promptSummary(): string
+    public function promptSummary(?bool $strictRedaction = null): string
     {
         $lines = [
             'Project root: ' . basename($this->rootPath),
@@ -862,7 +862,7 @@ final readonly class ProjectContext
             $lines[] = $this->graph->toJson(pretty: false);
         }
 
-        return SecretScrubber::scrub(implode("\n", $lines));
+        return SecretScrubber::scrubForAi(implode("\n", $lines), $strictRedaction);
     }
 
     private function resolveContainedPath(string $relativePath, bool $mustExist): string

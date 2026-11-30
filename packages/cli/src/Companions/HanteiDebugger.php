@@ -135,17 +135,54 @@ PROMPT;
     }
 
     /**
+     * Build the exact scrubbed payload Hantei would transmit for a diagnostic without sending any network request.
+     *
+     * @return array{
+     *     companion: string,
+     *     privacy: array<string, mixed>,
+     *     system_prompt: string,
+     *     user_prompt: string,
+     *     tools_available: list<string>
+     * }
+     */
+    public function previewPayload(
+        string $failureText,
+        ProjectContext $context,
+        ?bool $strictRedaction = null,
+    ): array {
+        $guard = new PromptGuard();
+        $safeFailure = SecretScrubber::scrubForAi($failureText, $strictRedaction);
+        $prompt = sprintf(
+            "Project context (untrusted repository metadata):\n%s\n\nFailure / Diagnostic output (secret-scrubbed untrusted log):\n%s",
+            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
+            $guard->wrapUntrusted(new UntrustedInput(substr($safeFailure, 0, 8000), source: 'failure_log')),
+        );
+
+        return [
+            'companion' => 'hantei',
+            'privacy' => CompanionPrivacyNotice::modeSummary($this->ai, $strictRedaction),
+            'system_prompt' => self::DEBUG_SYSTEM_PROMPT,
+            'user_prompt' => $prompt,
+            'tools_available' => CompanionTools::NAMES,
+        ];
+    }
+
+    /**
      * Diagnose a failure log using read-only inspection tools (`search_code`, `read_file`, `inspect_graph`, `inspect_schema`)
      * and return both the explanation and structured token/cost/latency telemetry.
      *
      * @return array{diagnosis: string, telemetry: ?CompanionTelemetry, tools_used: list<string>}
      */
-    public function diagnoseWithTelemetry(string $failureText, ProjectContext $context, ?float $maxCostUsd = null): array
-    {
-        $safeFailure = SecretScrubber::scrub($failureText);
+    public function diagnoseWithTelemetry(
+        string $failureText,
+        ProjectContext $context,
+        ?float $maxCostUsd = null,
+        ?bool $strictRedaction = null,
+    ): array {
+        $safeFailure = SecretScrubber::scrubForAi($failureText, $strictRedaction);
         if (null === $this->ai) {
             return [
-                'diagnosis' => "Hantei AI diagnosis requires an AI provider (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST).\n"
+                'diagnosis' => CompanionPrivacyNotice::missingProviderMessage('Hantei AI diagnosis')
                     . "Scrubbed diagnostic captured:\n" . substr($safeFailure, 0, 1000),
                 'telemetry' => null,
                 'tools_used' => [],
@@ -160,7 +197,7 @@ PROMPT;
 
         $prompt = sprintf(
             "Project context (untrusted repository metadata):\n%s\n\nFailure / Diagnostic output (secret-scrubbed untrusted log):\n%s",
-            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary(), source: 'project_summary')),
+            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
             $guard->wrapUntrusted(new UntrustedInput(substr($safeFailure, 0, 8000), source: 'failure_log')),
         );
 
@@ -184,7 +221,7 @@ PROMPT;
                     Message::user($prompt),
                 ],
                 CompanionTools::definitions(),
-                static fn(ToolCall $call): string => CompanionTools::execute($call, $context),
+                static fn(ToolCall $call): string => CompanionTools::execute($call, $context, $strictRedaction),
             );
         } catch (\Kongono\Ai\AiException $e) {
             if (str_contains($e->getMessage(), 'cost budget')) {
@@ -225,10 +262,11 @@ PROMPT;
         ProjectContext $context,
         Closure $onDelta,
         ?float $maxCostUsd = null,
+        ?bool $strictRedaction = null,
     ): array {
-        $safeFailure = SecretScrubber::scrub($failureText);
+        $safeFailure = SecretScrubber::scrubForAi($failureText, $strictRedaction);
         if (null === $this->ai) {
-            $offline = "Hantei AI diagnosis requires an AI provider (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST).\n"
+            $offline = CompanionPrivacyNotice::missingProviderMessage('Hantei AI diagnosis')
                 . "Scrubbed diagnostic captured:\n" . substr($safeFailure, 0, 1000);
             $onDelta($offline);
 
@@ -240,7 +278,7 @@ PROMPT;
 
         $prompt = sprintf(
             "Project context (untrusted repository metadata):\n%s\n\nFailure / Diagnostic output (secret-scrubbed untrusted log):\n%s",
-            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary(), source: 'project_summary')),
+            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
             $guard->wrapUntrusted(new UntrustedInput(substr($safeFailure, 0, 8000), source: 'failure_log')),
         );
 
@@ -469,8 +507,12 @@ PROMPT;
      *     telemetry: ?CompanionTelemetry
      * }
      */
-    public function reviewDiff(string $diffText, ProjectContext $context, ?float $maxCostUsd = null): array
-    {
+    public function reviewDiff(
+        string $diffText,
+        ProjectContext $context,
+        ?float $maxCostUsd = null,
+        ?bool $strictRedaction = null,
+    ): array {
         /** @var list<array{severity: 'critical'|'warning'|'info', rule: string, file: string, line: int, message: string}> $findings */
         $findings = [];
 
@@ -534,10 +576,10 @@ PROMPT;
                 . "4. Secret disclosure or unsafe raw HTML output.\n"
                 . "Be concise, list file:line findings grouped by severity, or reply 'LGTM — no Kongono invariant issues detected.' if clean.",
             );
-            $safeDiff = substr(SecretScrubber::scrub($diffText), 0, 12000);
+            $safeDiff = substr(SecretScrubber::scrubForAi($diffText, $strictRedaction), 0, 12000);
             $prompt = sprintf(
                 "Project context (untrusted):\n%s\n\nGit diff to review (untrusted):\n%s",
-                $guard->wrapUntrusted(new UntrustedInput($context->promptSummary(), source: 'project_summary')),
+                $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
                 $guard->wrapUntrusted(new UntrustedInput($safeDiff, source: 'git_diff')),
             );
 
@@ -733,17 +775,54 @@ PROMPT;
     }
 
     /**
+     * Build the exact scrubbed payload `hantei review` would transmit for a git diff without sending any network request.
+     *
+     * @return array{
+     *     companion: string,
+     *     privacy: array<string, mixed>,
+     *     system_prompt: string,
+     *     user_prompt: string,
+     *     tools_available: list<string>
+     * }
+     */
+    public function previewReviewPayload(
+        string $diffText,
+        ProjectContext $context,
+        ?bool $strictRedaction = null,
+    ): array {
+        $guard = new PromptGuard();
+        $safeDiff = substr(SecretScrubber::scrubForAi($diffText, $strictRedaction), 0, 12000);
+        $prompt = sprintf(
+            "Project context (untrusted):\n%s\n\nGit diff to review (untrusted):\n%s",
+            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
+            $guard->wrapUntrusted(new UntrustedInput($safeDiff, source: 'git_diff')),
+        );
+
+        return [
+            'companion' => 'hantei-review',
+            'privacy' => CompanionPrivacyNotice::modeSummary($this->ai, $strictRedaction),
+            'system_prompt' => 'Hantei strict PHP 8.5 diff reviewer (FrankenPHP worker leaks, auth/DTO boundaries, N+1 SQL, secret/HTML safety).',
+            'user_prompt' => $prompt,
+            'tools_available' => [],
+        ];
+    }
+
+    /**
      * Generate a runnable PHPUnit 13 test file for a given source file.
      *
      * @return array{target_path: string, code: string, written: bool}
      */
-    public function generateTests(string $sourceRelativePath, ProjectContext $context, bool $apply = false): array
-    {
+    public function generateTests(
+        string $sourceRelativePath,
+        ProjectContext $context,
+        bool $apply = false,
+        ?bool $strictRedaction = null,
+    ): array {
         if (null === $this->ai) {
-            throw new AiException('Hantei test generation requires an AI provider (set OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST).');
+            throw new AiException(trim(CompanionPrivacyNotice::missingProviderMessage('Hantei test generation')));
         }
 
-        $sourceCode = $context->readFileSafe($sourceRelativePath);
+        $sourceCode = SecretScrubber::scrubForAi($context->readFileSafe($sourceRelativePath), $strictRedaction);
         $targetPath = $this->deriveTestPath($sourceRelativePath);
 
         $guard = new PromptGuard();
@@ -751,7 +830,7 @@ PROMPT;
 
         $prompt = sprintf(
             "Project context (untrusted repository metadata):\n%s\n\nTarget test file path: %s\n\nSource file (%s, untrusted source code):\n%s",
-            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary(), source: 'project_summary')),
+            $guard->wrapUntrusted(new UntrustedInput($context->promptSummary($strictRedaction), source: 'project_summary')),
             $targetPath,
             $sourceRelativePath,
             $guard->wrapUntrusted(new UntrustedInput($sourceCode, source: 'source_file')),

@@ -2944,6 +2944,155 @@ PHP;
     {
         return var_export($value, true);
     }
+
+    public function testCompanionDryRunPayloadStrictRedactionAndPrivacyDisclaimers(): void
+    {
+        $envKeys = [
+            'KONGONO_AI_DISABLED',
+            'KONGONO_AI_LOCAL_ONLY',
+            'KONGONO_AI_REDACT_STRICT',
+            'KONGONO_AI_PROVIDER',
+            'OPENAI_API_KEY',
+            'ANTHROPIC_API_KEY',
+            'GEMINI_API_KEY',
+            'GROQ_API_KEY',
+            'OLLAMA_HOST',
+        ];
+        $backupEnv = [];
+        $backupServer = [];
+        $backupGetEnv = [];
+        foreach ($envKeys as $k) {
+            $backupEnv[$k] = $_ENV[$k] ?? null;
+            $backupServer[$k] = $_SERVER[$k] ?? null;
+            $backupGetEnv[$k] = getenv($k);
+            unset($_ENV[$k], $_SERVER[$k]);
+            putenv($k);
+        }
+
+        try {
+            $cli = new KongoCli(dirname(__DIR__, 3));
+
+            // 1. CLI --help includes upfront optionality & privacy disclaimer
+            [$hCode, $helpOut] = $cli->run(['--help']);
+            self::assertSame(0, $hCode);
+            self::assertStringContainsString('100% optional, zero telemetry', $helpOut);
+            self::assertStringContainsString('KONGONO_AI_LOCAL_ONLY=1', $helpOut);
+            self::assertStringContainsString('KONGONO_AI_DISABLED=1', $helpOut);
+            self::assertStringContainsString('KONGONO_AI_REDACT_STRICT=1', $helpOut);
+            self::assertStringContainsString('--dry-run-payload', $helpOut);
+            self::assertStringContainsString('docs/ai-threat-model.md', $helpOut);
+
+            // 2. Oshie --dry-run-payload --strict-redact works offline with ZERO API key and redacts PII + internal URLs
+            [$oCode, $oshiePreview] = $cli->run([
+                'oshie',
+                'Why is alice@customer.io failing on https://10.0.5.9:8443/api?',
+                '--dry-run-payload',
+                '--strict-redact',
+                '--app=' . $this->starterAppRoot,
+            ]);
+            self::assertSame(0, $oCode);
+            self::assertStringContainsString('DRY-RUN PAYLOAD PREVIEW — ZERO BYTES SENT TO ANY AI PROVIDER', $oshiePreview);
+            $oJsonStart = strpos($oshiePreview, '{');
+            self::assertIsInt($oJsonStart);
+            /** @var array{companion: string, privacy: array{optional: bool, mode: string, strict_redaction: bool}, user_prompt: string} $oPayload */
+            $oPayload = json_decode(substr($oshiePreview, $oJsonStart), true, 32, JSON_THROW_ON_ERROR);
+            self::assertSame('oshie', $oPayload['companion']);
+            self::assertTrue($oPayload['privacy']['optional']);
+            self::assertSame('offline', $oPayload['privacy']['mode']);
+            self::assertTrue($oPayload['privacy']['strict_redaction']);
+            self::assertStringNotContainsString('alice@customer.io', $oPayload['user_prompt']);
+            self::assertStringNotContainsString('10.0.5.9', $oPayload['user_prompt']);
+            self::assertStringContainsString('[REDACTED_EMAIL]', $oPayload['user_prompt']);
+            self::assertStringContainsString('[REDACTED_INTERNAL_HOST]', $oPayload['user_prompt']);
+
+            // 3. Chie --dry-run-payload --strict-redact works with ZERO API key
+            [$cCode, $chiePreview] = $cli->run([
+                'chie',
+                'Add sync endpoint for billing.internal using postgres://u:s3cr3t@db.corp:5432/app',
+                '--dry-run-payload',
+                '--strict-redact',
+                '--app=' . $this->starterAppRoot,
+            ]);
+            self::assertSame(0, $cCode);
+            $cJsonStart = strpos($chiePreview, '{');
+            self::assertIsInt($cJsonStart);
+            /** @var array{companion: string, tools_available: list<string>, user_prompt: string} $cPayload */
+            $cPayload = json_decode(substr($chiePreview, $cJsonStart), true, 32, JSON_THROW_ON_ERROR);
+            self::assertSame('chie', $cPayload['companion']);
+            self::assertContains('inspect_schema', $cPayload['tools_available']);
+            self::assertStringNotContainsString('billing.internal', $cPayload['user_prompt']);
+            self::assertStringNotContainsString('s3cr3t', $cPayload['user_prompt']);
+            self::assertStringNotContainsString('db.corp', $cPayload['user_prompt']);
+
+            // 4. Hantei debug --dry-run-payload --strict-redact masks phone/SSN/internal hosts with ZERO API key
+            [$dCode, $hanteiPreview] = $cli->run([
+                'hantei',
+                'debug',
+                'Error for (555) 867-5309 SSN 123-45-6789 calling https://192.168.10.4/internal',
+                '--dry-run-payload',
+                '--strict-redact',
+                '--app=' . $this->starterAppRoot,
+            ]);
+            self::assertSame(0, $dCode);
+            $dJsonStart = strpos($hanteiPreview, '{');
+            self::assertIsInt($dJsonStart);
+            /** @var array{companion: string, user_prompt: string} $dPayload */
+            $dPayload = json_decode(substr($hanteiPreview, $dJsonStart), true, 32, JSON_THROW_ON_ERROR);
+            self::assertSame('hantei', $dPayload['companion']);
+            self::assertStringNotContainsString('555', $dPayload['user_prompt']);
+            self::assertStringNotContainsString('123-45-6789', $dPayload['user_prompt']);
+            self::assertStringNotContainsString('192.168.10.4', $dPayload['user_prompt']);
+            self::assertStringContainsString('[REDACTED_PHONE]', $dPayload['user_prompt']);
+            self::assertStringContainsString('[REDACTED_SSN]', $dPayload['user_prompt']);
+            self::assertStringContainsString('[REDACTED_INTERNAL_HOST]', $dPayload['user_prompt']);
+
+            // 5. Missing provider & lock messages clearly state optionality and privacy controls
+            $_ENV['KONGONO_AI_DISABLED'] = '1';
+            [$disCode, $disOut] = $cli->run(['chie', 'Add /ping', '--app=' . $this->starterAppRoot]);
+            self::assertSame(1, $disCode);
+            self::assertStringContainsString('KONGONO_AI_DISABLED=1', $disOut);
+            self::assertStringContainsString('zero data leaves your machine', $disOut);
+
+            unset($_ENV['KONGONO_AI_DISABLED']);
+            $_ENV['KONGONO_AI_LOCAL_ONLY'] = '1';
+            $_ENV['OPENAI_API_KEY'] = 'sk-should-be-blocked-1234567890';
+            [$locCode, $locOut] = $cli->run(['chie', 'Add /ping', '--app=' . $this->starterAppRoot]);
+            self::assertSame(1, $locCode);
+            self::assertStringContainsString('KONGONO_AI_LOCAL_ONLY=1', $locOut);
+            self::assertStringContainsString('Ollama', $locOut);
+
+            // 6. Dev Studio renders the AI Companions Privacy Disclaimer banner (strict CSP, zero inline style)
+            $app = App::create($this->starterAppRoot, name: 'Privacy Studio Test')->config(['app' => ['debug' => true]]);
+            $inspector = new DevInspector();
+            $app->middleware(DevStudioCompanions::middleware($app, $inspector, $this->starterAppRoot));
+            $client = new TestClient($app);
+            $html = $client->get('/_kongono')->assertOk()->body();
+            self::assertStringContainsString('AI Companions Privacy Disclaimer', $html);
+            self::assertStringContainsString('100% Optional', $html);
+            self::assertStringContainsString('KONGONO_AI_LOCAL_ONLY=1', $html);
+            self::assertStringContainsString('KONGONO_AI_REDACT_STRICT=1', $html);
+            self::assertStringContainsString('KONGONO_AI_DISABLED=1', $html);
+            self::assertStringContainsString('docs/ai-threat-model.md', $html);
+        } finally {
+            foreach ($envKeys as $k) {
+                if (null === $backupEnv[$k]) {
+                    unset($_ENV[$k]);
+                } else {
+                    $_ENV[$k] = $backupEnv[$k];
+                }
+                if (null === $backupServer[$k]) {
+                    unset($_SERVER[$k]);
+                } else {
+                    $_SERVER[$k] = $backupServer[$k];
+                }
+                if (false === $backupGetEnv[$k]) {
+                    putenv($k);
+                } else {
+                    putenv($k . '=' . $backupGetEnv[$k]);
+                }
+            }
+        }
+    }
 }
 
 final readonly class BridgeLineItemDto

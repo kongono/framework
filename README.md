@@ -12,9 +12,11 @@
 
 Kongono is a modern, zero-legacy **PHP 8.5+** application framework built from the ground up — **zero Symfony packages, zero third-party runtime libraries, zero mutable static state, and zero magic global facades** — designed for persistent runtimes (`kongo serve`, FrankenPHP, RoadRunner, PHP-FPM), hardened against autonomous AI attacks, and featuring **three built-in AI companions**:
 
-- <img src="site/assets/companions/oshie.svg" width="18" height="18" align="absmiddle" alt="Oshie"> **Oshie (`kongo oshie`)** — Interactive AI tutor that teaches Kongono grounded in your live app.
-- <img src="site/assets/companions/chie.svg" width="18" height="18" align="absmiddle" alt="Chie"> **Chie (`kongo chie`)** — Project-aware AI builder & scaffolder that reads your `ApplicationGraph` and proposes clean PHP 8.5 code.
-- <img src="site/assets/companions/hantei.svg" width="18" height="18" align="absmiddle" alt="Hantei"> **Hantei (`kongo hantei`)** — AI debugger, failure analyzer, and PHPUnit 13 test generator.
+- <img src="site/assets/companions/oshie.svg" width="18" height="18" align="absmiddle" alt="Oshie"> **Oshie (`kongo oshie`)** — Optional interactive AI tutor that teaches Kongono grounded in your live app (13 lessons & 6 exercises work offline with zero AI key).
+- <img src="site/assets/companions/chie.svg" width="18" height="18" align="absmiddle" alt="Chie"> **Chie (`kongo chie`)** — Optional project-aware AI builder & scaffolder that reads your `ApplicationGraph` and proposes clean PHP 8.5 code.
+- <img src="site/assets/companions/hantei.svg" width="18" height="18" align="absmiddle" alt="Hantei"> **Hantei (`kongo hantei`)** — Optional AI debugger, failure analyzer, and PHPUnit 13 test generator.
+
+> **Privacy & Optionality Note:** Oshie, Chie, and Hantei are **100% optional** and send **zero background telemetry** — no AI API key is needed to build or run Kongono apps. When invoked, `.env`/keys/DB files are blocked, DB inspection is schema-only (never row data), and secrets are scrubbed fail-closed. Run **100% offline** with local Ollama (`KONGONO_AI_LOCAL_ONLY=1`), disable AI completely (`KONGONO_AI_DISABLED=1`), mask free-text PII & internal URLs (`KONGONO_AI_REDACT_STRICT=1`), or inspect exact outbound JSON with `--dry-run-payload`. Read the full **[AI Threat Model & Redaction Policy](docs/ai-threat-model.md)**.
 
 ---
 
@@ -180,7 +182,7 @@ composer quality            # Run cs + analyse + test
 - **[Community Discussions](https://github.com/kongono/framework/discussions)** · **[Discord](https://discord.gg/SXWjgBGwrZ)**
 - [Getting Started](docs/getting-started.md)
 - [Architecture Overview](docs/architecture.md)
-- [Built-In AI Companions & MCP Server](docs/ai-companions.md)
+- [Built-In AI Companions & MCP Server](docs/ai-companions.md) · **[AI Threat Model & Redaction Policy](docs/ai-threat-model.md)**
 - [Production Deployment & Scaling Guide](docs/production-deployment.md)
 - [Persistent-Worker Benchmark](examples/benchmark.php) (`php examples/benchmark.php`)
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md)

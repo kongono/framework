@@ -346,9 +346,23 @@ $answer = $kb-&gt;ask('How does key rotation work?', $ai);</code></pre>
       </section>
 
       <section id="ai-companions">
-        <h2>14. Built-In AI Companions &amp; 26-Tool MCP Server</h2>
-        <p>Every Kongono app ships with three optional, tool-equipped AI companions grounded in offline v1.20 RAG (<code>KongonoKnowledgeIndex</code>), live code &amp; DB schema inspection, surgical patches, <code>AGENTS.md</code> conventions, per-companion routing with automatic failover, and hard <code>KONGONO_AI_MAX_COST_USD</code> caps — plus a capability-governed <strong>26-tool</strong> JSON-RPC 2.0 MCP server (pre-wired in <code>.vscode/mcp.json</code>):</p>
-<pre><code>php vendor/bin/kongo oshie --exercise routing                         # Grade hands-on Kongono exercises against your app
+        <h2>14. Optional AI Companions, Privacy Controls &amp; 26-Tool MCP Server</h2>
+        <div class="privacy-callout" role="note" aria-label="AI Companions Privacy Disclaimer">
+          <div class="privacy-callout-title">100% Optional &middot; Zero Background Telemetry &middot; Local-First Privacy</div>
+          <p>
+            <strong>Oshie, Chie, and Hantei are completely optional.</strong> No AI API key is needed to build, test, or run Kongono apps, and Kongono never sends background telemetry or stores your data on any server.
+            Oshie&rsquo;s 13 lessons &amp; 6 exercises work offline with zero API key. When invoked, <code>.env</code>, key/cert files, and SQLite files are hard-blocked; DB inspection reads <strong>schema metadata only (zero row data)</strong>; and credentials/tokens are scrubbed fail-closed.
+            Lock AI to 100% local <strong>Ollama</strong> with <code>KONGONO_AI_LOCAL_ONLY=1</code>, disable all AI calls with <code>KONGONO_AI_DISABLED=1</code>, mask unkeyed PII &amp; internal URLs/private IPs with <code>KONGONO_AI_REDACT_STRICT=1</code> (or <code>--strict-redact</code>), and audit exact outbound JSON locally with <code>--dry-run-payload</code> before a single byte leaves your machine.
+            When using a cloud key (<code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code>), scrubbed code/schema/error context is governed by <em>your</em> provider&rsquo;s API terms. Full threat model &amp; redaction policy: <a href="https://github.com/kongono/framework/blob/main/docs/ai-threat-model.md" target="_blank" rel="noopener"><code>docs/ai-threat-model.md</code></a>.
+          </p>
+        </div>
+        <p>Every Kongono app ships with three optional, tool-equipped AI companions grounded in offline v1.20 RAG (<code>KongonoKnowledgeIndex</code>), live code &amp; DB schema-only inspection, surgical patches, <code>AGENTS.md</code> conventions, per-companion routing with automatic failover, and hard <code>KONGONO_AI_MAX_COST_USD</code> caps — plus a capability-governed <strong>26-tool</strong> JSON-RPC 2.0 MCP server (pre-wired in <code>.vscode/mcp.json</code>):</p>
+<pre><code># Privacy &amp; Pre-Flight Inspection (zero network traffic)
+php vendor/bin/kongo oshie "Why is /api/notes slow?" --dry-run-payload --strict-redact
+php vendor/bin/kongo chie "Add a /api/posts CRUD" --dry-run-payload --strict-redact
+php vendor/bin/kongo hantei debug "SQLSTATE[42P01]..." --dry-run-payload --strict-redact
+
+php vendor/bin/kongo oshie --exercise routing                         # Grade hands-on Kongono exercises offline
 php vendor/bin/kongo oshie --progress                                 # 13 lessons &amp; 6 exercises progress + recommendations
 php vendor/bin/kongo oshie "Why is /api/notes slow?" --stream         # Live token streaming + RAG grounding + cost footer
 php vendor/bin/kongo chie "Add a /api/posts CRUD" --interactive       # Approve or skip each unified file diff [y/n/a/q]

@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Kongono\Core\Diagnostics;
 
+use Kongono\Core\Config;
 use Stringable;
 use Throwable;
 
-/** Scrubs common credential, API key, URI/DSN password, PEM key, JWT, cookie, and JSON/quoted secret patterns before logging or AI transmission. */
+/**
+ * Scrubs credential, API key, URI/DSN password, PEM key, JWT, cookie, and JSON/quoted secret patterns
+ * before logging or AI transmission. Optional strict mode (`scrubStrict()` / `KONGONO_AI_REDACT_STRICT=1`)
+ * additionally masks unkeyed PII (emails, phones, SSNs, Luhn-valid payment cards) and internal URLs/private IPs.
+ */
 final class SecretScrubber
 {
     /** @var list<array{0: string, 1: string}> */
@@ -107,6 +112,40 @@ final class SecretScrubber
         'card_number_',
     ];
 
+    /** @var list<array{0: string, 1: string}> Additional fail-closed PII & internal-topology rules applied by `scrubStrict()`. */
+    private const array STRICT_RULES = [
+        // Internal/private URLs & DSNs (RFC-1918, link-local 169.254/16, CGNAT 100.64/10, IPv6 ULA/link-local, internal TLDs)
+        [
+            '/(postgres(?:ql)?|pgsql|mysql|mariadb|redis|rediss|amqp|amqps|mongodb(?:\+srv)?|https?|smtps?|ftps?|sftp|ldaps?|wss?):\/\/(?:\[REDACTED\]@)?(?:(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:169\.254\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:]+\])|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:internal|local|corp|lan|intranet|private|localdomain|home\.arpa|svc\.cluster\.local|cluster\.local)))(?::\d{1,5})?/i',
+            '$1://[REDACTED_INTERNAL_HOST]',
+        ],
+        // Standalone internal hostnames outside URLs (excluding bare .local to avoid code property false positives)
+        [
+            '/(?<![A-Za-z0-9_.\/-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.(?:internal|corp|lan|intranet|private|localdomain|home\.arpa|svc\.cluster\.local|cluster\.local))(?![A-Za-z0-9_-])/i',
+            '[REDACTED_INTERNAL_HOST]',
+        ],
+        // Standalone RFC-1918, link-local (AWS/GCP metadata 169.254.169.254), and CGNAT IPv4 addresses (preserves 127.0.0.1 loopback)
+        [
+            '/(?<![0-9.])(?:(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:169\.254\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))|(?:100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)))(?![0-9.])/',
+            '[REDACTED_PRIVATE_IP]',
+        ],
+        // Unkeyed email addresses (excludes URLs like https://example.com/@user and already-redacted [REDACTED]@host)
+        [
+            '/\b[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)+\b/',
+            '[REDACTED_EMAIL]',
+        ],
+        // Unkeyed US Social Security Numbers (excludes UUIDs and ISO dates)
+        [
+            '/(?<![0-9A-Za-z-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![0-9A-Za-z-])/',
+            '[REDACTED_SSN]',
+        ],
+        // Unkeyed formatted phone numbers (international E.164 and North-American 3-3-4 formats)
+        [
+            '/(?<![0-9A-Za-z.\-])(?:\+[1-9]\d{0,2}[\s.\-](?:\(\d{2,4}\)|\d{2,4})[\s.\-]?\d{3,4}[\s.\-]?\d{3,4}|\+[1-9]\d{9,14}|\(\d{3}\)\s?\d{3}[\s.\-]\d{4}|\d{3}[\s.\-]\d{3}[\s.\-]\d{4})(?![0-9A-Za-z.\-])/',
+            '[REDACTED_PHONE]',
+        ],
+    ];
+
     public static function scrub(string $text): string
     {
         $result = $text;
@@ -120,6 +159,129 @@ final class SecretScrubber
         }
 
         return self::scrubSensitiveAssignments($result);
+    }
+
+    /**
+     * Strict fail-closed redaction: runs `scrub()` AND masks unkeyed PII (emails, phone numbers,
+     * US SSNs, Luhn-valid payment card numbers) plus internal/private URLs, hostnames, and RFC-1918/metadata IPs.
+     */
+    public static function scrubStrict(string $text): string
+    {
+        $result = self::scrub($text);
+        if ('[REDACTED: SCRUB_FAILED]' === $result) {
+            return $result;
+        }
+
+        // Luhn-verified payment card numbers run before phone/SSN patterns so 16-digit PANs match as a single card
+        $cardScrubbed = preg_replace_callback(
+            '/(?<![0-9A-Za-z])(?:[3456](?:[ -]?\d){12,18})(?![0-9A-Za-z])/',
+            static function (array $m): string {
+                $digits = preg_replace('/\D+/', '', $m[0]);
+                if (!is_string($digits)) {
+                    return '[REDACTED_CARD]';
+                }
+                $len = strlen($digits);
+                if ($len < 13 || $len > 19 || !self::passesLuhn($digits)) {
+                    return $m[0];
+                }
+
+                return '[REDACTED_CARD]';
+            },
+            $result,
+        );
+        if (!is_string($cardScrubbed)) {
+            return '[REDACTED: SCRUB_FAILED]';
+        }
+        $result = $cardScrubbed;
+
+        foreach (self::STRICT_RULES as [$pattern, $replacement]) {
+            $replaced = preg_replace($pattern, $replacement, $result);
+            if (!is_string($replaced)) {
+                return '[REDACTED: SCRUB_FAILED]';
+            }
+            $result = $replaced;
+        }
+
+        return $result;
+    }
+
+    /** Check whether `KONGONO_AI_REDACT_STRICT` is enabled in the process environment. */
+    public static function isStrictAiRedactionEnabled(): bool
+    {
+        $raw = strtolower(trim(Config::env('KONGONO_AI_REDACT_STRICT') ?? ''));
+
+        return in_array($raw, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    /**
+     * Scrub text destined for an AI companion or LLM payload.
+     * Uses `scrubStrict()` when `$strict === true` or `KONGONO_AI_REDACT_STRICT=1`; otherwise `scrub()`.
+     */
+    public static function scrubForAi(string $text, ?bool $strict = null): string
+    {
+        $useStrict = $strict ?? self::isStrictAiRedactionEnabled();
+
+        return $useStrict ? self::scrubStrict($text) : self::scrub($text);
+    }
+
+    /**
+     * Recursively scrub structured arrays with `scrubStrict()` (credentials + unkeyed PII + internal URLs/IPs).
+     *
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
+     */
+    public static function scrubArrayStrict(array $data, int $depth = 0): array
+    {
+        if ($depth >= 16) {
+            return ['_truncated' => '[MAX_DEPTH]'];
+        }
+
+        $out = [];
+        foreach ($data as $key => $value) {
+            $safeKey = is_string($key) ? self::scrubStrict($key) : $key;
+            if (is_string($key) && self::isSensitiveKey($key)) {
+                $out[$safeKey] = '[REDACTED]';
+                continue;
+            }
+
+            if (is_string($value)) {
+                $out[$safeKey] = self::scrubStrict($value);
+            } elseif (is_array($value)) {
+                $out[$safeKey] = self::scrubArrayStrict($value, $depth + 1);
+            } elseif ($value instanceof Throwable) {
+                $out[$safeKey] = sprintf('[%s] %s', $value::class, self::scrubStrict($value->getMessage()));
+            } elseif ($value instanceof Stringable) {
+                $out[$safeKey] = self::scrubStrict((string) $value);
+            } elseif (is_object($value)) {
+                $out[$safeKey] = sprintf('[object %s]', $value::class);
+            } else {
+                $out[$safeKey] = $value;
+            }
+        }
+
+        return $out;
+    }
+
+    private static function passesLuhn(string $digits): bool
+    {
+        $sum = 0;
+        $double = false;
+        for ($i = strlen($digits) - 1; $i >= 0; --$i) {
+            $n = ord($digits[$i]) - 48;
+            if ($n < 0 || $n > 9) {
+                return false;
+            }
+            if ($double) {
+                $n *= 2;
+                if ($n > 9) {
+                    $n -= 9;
+                }
+            }
+            $sum += $n;
+            $double = !$double;
+        }
+
+        return 0 === $sum % 10;
     }
 
     /**

@@ -330,6 +330,29 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
   border-radius: 5px;
   margin-bottom: 0.75rem;
 }
+.privacy-callout {
+  margin: 1.35rem 0 0;
+  padding: 1.05rem 1.25rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+}
+.privacy-callout-title {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-strong);
+  margin: 0 0 0.42rem;
+}
+.privacy-callout p {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.89rem;
+  line-height: 1.62;
+}
+.privacy-callout strong { color: var(--text-strong); }
 
 /* Code Blocks */
 .code-block { position: relative; margin: 1rem 0; }

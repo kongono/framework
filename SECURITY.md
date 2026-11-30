@@ -46,7 +46,7 @@ Kongono enforces the following invariants continuously in CI:
 3. **Fail-Closed Egress & SSRF Defense:** `SafeHttpClient` and `CurlTransport` reject non-canonical IPv4 literals (`127.1`, octal, hex, decimal, IDN), enforce an IANA Global Unicast IPv6 (`2000::/3`) allowlist minus RFC 6890 special-use blocks, and pin resolved IPs.
 4. **Two-Layer Multi-Tenant Isolation:** Application-layer `QueryBuilder::forTenant()` / `requireTenant()` (across `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `UPSERT`) paired with database-enforced PostgreSQL `RowLevelSecurity` (`FORCE ROW LEVEL SECURITY` + transaction-local `set_config(..., true)`).
 5. **WHATWG HTML5 Allowlist Sanitization:** `HtmlSanitizer` + `@safeHtml(...)` parse untrusted HTML via PHP 8.5's native Lexbor `Dom\HTMLDocument` and reconstruct strictly allowlisted output.
-6. **Governed AI & MCP Execution:** `PromptGuard` canary isolation, `UntrustedInput` Unicode/delimiter neutralization, `#[RequiresApproval]` human-in-the-loop gates, undeclared tool denial, and strict token/cost/call budgets.
+6. **Governed AI, Optional Companions & Redaction Policy:** `PromptGuard` canary isolation, `UntrustedInput` Unicode/delimiter neutralization, `#[RequiresApproval]` human-in-the-loop gates, undeclared tool denial, strict token/cost/call budgets, fail-closed `SecretScrubber` (plus `KONGONO_AI_REDACT_STRICT=1` PII/internal-URL mode), hard `KONGONO_AI_LOCAL_ONLY=1` / `KONGONO_AI_DISABLED=1` locks, and `--dry-run-payload` auditing — documented in full in [docs/ai-threat-model.md](docs/ai-threat-model.md).
 7. **Continuous Verification & Supply-Chain Integrity:**
    - PHPStan Level 9 + strict rules (`0` errors)
    - Automated parser fuzzing & property-based testing (`composer fuzz`)

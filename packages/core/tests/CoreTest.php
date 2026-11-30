@@ -884,4 +884,91 @@ final class CoreTest extends TestCase
         $this->expectException(CoreException::class);
         $clockA->modify('not a valid modifier %%%');
     }
+
+    public function testSecretScrubberStrictRedactsUnkeyedPiiAndInternalUrlsWhilePreservingSafeValues(): void
+    {
+        // Unkeyed emails, US SSNs, Luhn-valid payment cards, formatted phones, internal URLs & private IPs
+        $raw = implode("\n", [
+            'Contact alice.smith@customer.io or call +1-555-867-5309 / (555) 867-5309',
+            'SSN 123-45-6789 card 4532-0151-1283-0366 non-card 1234567890123456',
+            'DB postgres://admin:superpw@db.internal:5432/prod',
+            'Internal https://10.0.14.22:8443/internal/users and http://169.254.169.254/latest/meta-data/',
+            'Service billing.svc.cluster.local on 192.168.1.50 and 172.16.4.10',
+            'Safe public https://api.stripe.com/v1/charges and https://example.com/@ada and http://127.0.0.1:8000/login',
+            'Safe UUID 550e8400-e29b-41d4-a716-446655440000 date 2026-11-29 version 1.25.0 @param string $x',
+        ]);
+
+        // Default scrub() keeps backwards compatibility (only scrubs credentials/passwords)
+        $defaultScrub = SecretScrubber::scrub($raw);
+        self::assertStringContainsString('alice.smith@customer.io', $defaultScrub);
+        self::assertStringContainsString('postgres://[REDACTED]@db.internal:5432/prod', $defaultScrub);
+        self::assertStringNotContainsString('superpw', $defaultScrub);
+
+        // Strict scrubStrict() additionally masks unkeyed PII & internal hosts/IPs while keeping safe public/local strings
+        $strict = SecretScrubber::scrubStrict($raw);
+        self::assertStringNotContainsString('alice.smith@customer.io', $strict);
+        self::assertStringContainsString('[REDACTED_EMAIL]', $strict);
+        self::assertStringNotContainsString('555-867-5309', $strict);
+        self::assertStringNotContainsString('(555) 867-5309', $strict);
+        self::assertStringContainsString('[REDACTED_PHONE]', $strict);
+        self::assertStringNotContainsString('123-45-6789', $strict);
+        self::assertStringContainsString('[REDACTED_SSN]', $strict);
+        self::assertStringNotContainsString('4532-0151-1283-0366', $strict);
+        self::assertStringContainsString('[REDACTED_CARD]', $strict);
+        self::assertStringContainsString('non-card 1234567890123456', $strict);
+        self::assertStringContainsString('postgres://[REDACTED_INTERNAL_HOST]/prod', $strict);
+        self::assertStringContainsString('https://[REDACTED_INTERNAL_HOST]/internal/users', $strict);
+        self::assertStringContainsString('http://[REDACTED_INTERNAL_HOST]/latest/meta-data/', $strict);
+        self::assertStringNotContainsString('billing.svc.cluster.local', $strict);
+        self::assertStringNotContainsString('192.168.1.50', $strict);
+        self::assertStringNotContainsString('172.16.4.10', $strict);
+        self::assertStringContainsString('[REDACTED_PRIVATE_IP]', $strict);
+        self::assertStringContainsString('https://api.stripe.com/v1/charges', $strict);
+        self::assertStringContainsString('https://example.com/@ada', $strict);
+        self::assertStringContainsString('http://127.0.0.1:8000/login', $strict);
+        self::assertStringContainsString('550e8400-e29b-41d4-a716-446655440000', $strict);
+        self::assertStringContainsString('2026-11-29', $strict);
+        self::assertStringContainsString('1.25.0', $strict);
+        self::assertStringContainsString('@param string $x', $strict);
+
+        // scrubArrayStrict() recursively applies strict redaction
+        $arr = SecretScrubber::scrubArrayStrict([
+            'note' => 'Email bob@corp.example on 10.2.3.4',
+            'api_key' => 'sk-test-secret',
+        ]);
+        self::assertSame('[REDACTED]', $arr['api_key']);
+        self::assertSame('Email [REDACTED_EMAIL] on [REDACTED_PRIVATE_IP]', $arr['note']);
+
+        // KONGONO_AI_REDACT_STRICT=1 toggles scrubForAi()
+        $prevEnv = $_ENV['KONGONO_AI_REDACT_STRICT'] ?? null;
+        $prevServer = $_SERVER['KONGONO_AI_REDACT_STRICT'] ?? null;
+        $prevGetenv = getenv('KONGONO_AI_REDACT_STRICT');
+        try {
+            unset($_ENV['KONGONO_AI_REDACT_STRICT'], $_SERVER['KONGONO_AI_REDACT_STRICT']);
+            putenv('KONGONO_AI_REDACT_STRICT');
+            self::assertFalse(SecretScrubber::isStrictAiRedactionEnabled());
+            self::assertSame('Reach bob@example.com', SecretScrubber::scrubForAi('Reach bob@example.com'));
+            self::assertSame('Reach [REDACTED_EMAIL]', SecretScrubber::scrubForAi('Reach bob@example.com', strict: true));
+
+            $_ENV['KONGONO_AI_REDACT_STRICT'] = '1';
+            self::assertTrue(SecretScrubber::isStrictAiRedactionEnabled());
+            self::assertSame('Reach [REDACTED_EMAIL]', SecretScrubber::scrubForAi('Reach bob@example.com'));
+        } finally {
+            if (null === $prevEnv) {
+                unset($_ENV['KONGONO_AI_REDACT_STRICT']);
+            } else {
+                $_ENV['KONGONO_AI_REDACT_STRICT'] = $prevEnv;
+            }
+            if (null === $prevServer) {
+                unset($_SERVER['KONGONO_AI_REDACT_STRICT']);
+            } else {
+                $_SERVER['KONGONO_AI_REDACT_STRICT'] = $prevServer;
+            }
+            if (false === $prevGetenv) {
+                putenv('KONGONO_AI_REDACT_STRICT');
+            } else {
+                putenv('KONGONO_AI_REDACT_STRICT=' . $prevGetenv);
+            }
+        }
+    }
 }

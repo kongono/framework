@@ -15,6 +15,7 @@ use Kongono\Cli\Bridge\BridgeScaffolder;
 use Kongono\Cli\Bridge\TypeScriptPropsGenerator;
 use Kongono\Cli\Companions\ChieBuilder;
 use Kongono\Cli\Companions\CompanionEvalSuite;
+use Kongono\Cli\Companions\CompanionPrivacyNotice;
 use Kongono\Cli\Companions\CompanionSessionStore;
 use Kongono\Cli\Companions\DiffRenderer;
 use Kongono\Cli\Companions\HanteiDebugger;
@@ -1596,12 +1597,14 @@ final readonly class KongoCli
     private function cmdOshie(string $appRoot, array $args, array $options): array
     {
         $context = ProjectContext::discover($appRoot, allowBootstrap: $this->allowBootstrapFromOptions($options));
-        $oshie = new OshieTutor($this->tryAiClient('oshie'));
+        $oshieAi = $this->tryAiClient('oshie');
+        $oshie = new OshieTutor($oshieAi);
         $sessions = new CompanionSessionStore($context->rootPath);
         $maxCost = $this->parseMaxCost($options);
+        $strictRedact = isset($options['strict-redact']) ? true : null;
 
         if (isset($options['interactive'])) {
-            return $this->runOshieRepl($oshie, $context, $maxCost);
+            return $this->runOshieRepl($oshie, $context, $maxCost, $oshieAi, $strictRedact);
         }
 
         if (isset($options['exercises'])) {
@@ -1693,13 +1696,19 @@ final readonly class KongoCli
         }
 
         $question = trim(implode(' ', $args));
+        if (isset($options['dry-run-payload'])) {
+            $previewQuestion = '' !== $question ? $question : 'Explain routing in Kongono.';
+
+            return [0, CompanionPrivacyNotice::formatDryRunPayload($oshie->previewPayload($previewQuestion, $context, strictRedaction: $strictRedact))];
+        }
+
         if ('' === $question) {
             return [0, $oshie->teachLesson('routing', $context) . "\n"];
         }
 
         if (isset($options['stream'])) {
             $writer = $this->resolveStreamWriter();
-            $result = $oshie->askStream($question, $context, $writer, maxCostUsd: $maxCost);
+            $result = $oshie->askStream($question, $context, $writer, maxCostUsd: $maxCost, strictRedaction: $strictRedact);
             $tail = null !== $result['telemetry']
                 ? "\n\n" . $result['telemetry']->formatFooter() . "\n"
                 : "\n";
@@ -1707,7 +1716,7 @@ final readonly class KongoCli
             return [0, $tail];
         }
 
-        $result = $oshie->askWithTelemetry($question, $context, maxCostUsd: $maxCost);
+        $result = $oshie->askWithTelemetry($question, $context, maxCostUsd: $maxCost, strictRedaction: $strictRedact);
         $out = $result['reply'] . "\n";
         if (null !== $result['telemetry']) {
             $out .= "\n" . $result['telemetry']->formatFooter() . "\n";
@@ -1725,14 +1734,11 @@ final readonly class KongoCli
     {
         $instruction = trim(implode(' ', $args));
         if ('' === $instruction) {
-            return [1, "Usage: kongo chie \"<what to build>\" [--app=path] [--apply] [--verify] [--interactive] [--continue] [--max-repairs=2] [--rollback-on-failure]\n"];
+            return [1, "Usage: kongo chie \"<what to build>\" [--app=path] [--apply] [--verify] [--interactive] [--continue] [--dry-run-payload] [--strict-redact] [--max-repairs=2] [--rollback-on-failure]\n"];
         }
 
         $ai = $this->tryAiClient('chie');
-        if (null === $ai) {
-            return [1, "Chie requires an AI provider. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST.\n"];
-        }
-
+        $strictRedact = isset($options['strict-redact']) ? true : null;
         $context = ProjectContext::discover($appRoot, allowBootstrap: $this->allowBootstrapFromOptions($options));
         $sessions = new CompanionSessionStore($context->rootPath);
         $previousContext = null;
@@ -1742,6 +1748,16 @@ final readonly class KongoCli
                 return [1, "No previous Chie session found for this project. Run `kongo chie \"<task>\"` first.\n"];
             }
             $previousContext = $prev['context_prompt'];
+        }
+
+        if (isset($options['dry-run-payload'])) {
+            return [0, CompanionPrivacyNotice::formatDryRunPayload(
+                ChieBuilder::previewPayload($instruction, $context, $ai, $previousContext, $strictRedact),
+            )];
+        }
+
+        if (null === $ai) {
+            return [1, CompanionPrivacyNotice::missingProviderMessage('Chie')];
         }
 
         $builder = new ChieBuilder($ai);
@@ -1826,10 +1842,10 @@ final readonly class KongoCli
         }
 
         if ($interactive) {
-            return $this->runChieInteractive($builder, $instruction, $context, $maxCost, $sessions, $previousContext);
+            return $this->runChieInteractive($builder, $instruction, $context, $maxCost, $sessions, $previousContext, $strictRedact);
         }
 
-        $result = $builder->build($instruction, $context, $apply, $maxCost, $previousContext);
+        $result = $builder->build($instruction, $context, $apply, $maxCost, $previousContext, $strictRedact);
         $sessions->saveChiePlan($instruction, $result['summary'], $result['changes'], $result['applied']);
 
         $lines = [
@@ -1908,8 +1924,9 @@ final readonly class KongoCli
         ?float $maxCostUsd,
         CompanionSessionStore $sessions,
         ?string $previousContext = null,
+        ?bool $strictRedaction = null,
     ): array {
-        $result = $builder->build($instruction, $context, apply: false, maxCostUsd: $maxCostUsd, previousContext: $previousContext);
+        $result = $builder->build($instruction, $context, apply: false, maxCostUsd: $maxCostUsd, previousContext: $previousContext, strictRedaction: $strictRedaction);
         $lines = [
             sprintf(
                 'Chie Interactive Review (%s / %s): %s',
@@ -2031,6 +2048,7 @@ final readonly class KongoCli
         $hanteiAi = $this->tryAiClient('hantei');
         $hantei = new HanteiDebugger($hanteiAi);
         $maxCost = $this->parseMaxCost($options);
+        $strictRedact = isset($options['strict-redact']) ? true : null;
 
         if ('watch' === $sub) {
             return $this->runHanteiWatch($appRoot, $context, $hantei, $sessions, $options, $maxCost);
@@ -2064,7 +2082,11 @@ final readonly class KongoCli
             $reviewer = $noAi ? new HanteiDebugger(null) : $hantei;
 
             $diff = $this->collectGitDiff($context->rootPath, $base);
-            $report = $reviewer->reviewDiff($diff, $context, $maxCost);
+            if (isset($options['dry-run-payload'])) {
+                return [0, CompanionPrivacyNotice::formatDryRunPayload($reviewer->previewReviewPayload($diff, $context, $strictRedact))];
+            }
+
+            $report = $reviewer->reviewDiff($diff, $context, $maxCost, $strictRedact);
             $sessions->recordHanteiDiagnosis(
                 'review',
                 'git diff vs ' . $base,
@@ -2082,7 +2104,7 @@ final readonly class KongoCli
         if ('fix' === $sub) {
             $chieAi = $this->tryAiClient('chie') ?? $hanteiAi;
             if (null === $chieAi) {
-                return [1, "Hantei fix requires an AI provider. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST.\n"];
+                return [1, CompanionPrivacyNotice::missingProviderMessage('Hantei fix')];
             }
             $apply = isset($options['apply']);
             $verify = isset($options['verify']);
@@ -2150,12 +2172,16 @@ final readonly class KongoCli
         if ('debug' === $sub) {
             $input = trim(implode(' ', $rest));
             if ('' === $input) {
-                return [1, "Usage: kongo hantei debug \"<error message or diagnostic>\" [--stream]\n"];
+                return [1, "Usage: kongo hantei debug \"<error message or diagnostic>\" [--stream] [--dry-run-payload] [--strict-redact]\n"];
+            }
+
+            if (isset($options['dry-run-payload'])) {
+                return [0, CompanionPrivacyNotice::formatDryRunPayload($hantei->previewPayload($input, $context, $strictRedact))];
             }
 
             if (isset($options['stream'])) {
                 $writer = $this->resolveStreamWriter();
-                $res = $hantei->diagnoseStream($input, $context, $writer, $maxCost);
+                $res = $hantei->diagnoseStream($input, $context, $writer, $maxCost, $strictRedact);
                 $sessions->recordHanteiDiagnosis('debug', $input, $res['diagnosis'], $res['telemetry']?->provider);
                 $tail = null !== $res['telemetry']
                     ? "\n\n" . $res['telemetry']->formatFooter() . "\n"
@@ -2164,7 +2190,7 @@ final readonly class KongoCli
                 return [0, $tail];
             }
 
-            $res = $hantei->diagnoseWithTelemetry($input, $context, $maxCost);
+            $res = $hantei->diagnoseWithTelemetry($input, $context, $maxCost, $strictRedact);
             $sessions->recordHanteiDiagnosis('debug', $input, $res['diagnosis'], $res['telemetry']?->provider);
             $out = $res['diagnosis'] . "\n";
             if (null !== $res['telemetry']) {
@@ -2227,9 +2253,9 @@ final readonly class KongoCli
         if ('generate-tests' === $sub) {
             $target = $rest[0] ?? '';
             if ('' === $target) {
-                return [1, "Usage: kongo hantei generate-tests <relative/source/file.php> [--apply]\n"];
+                return [1, "Usage: kongo hantei generate-tests <relative/source/file.php> [--apply] [--strict-redact]\n"];
             }
-            $result = $hantei->generateTests($target, $context, apply: isset($options['apply']));
+            $result = $hantei->generateTests($target, $context, apply: isset($options['apply']), strictRedaction: $strictRedact);
             $header = $result['written']
                 ? sprintf("Hantei wrote tests to %s\n", $result['target_path'])
                 : sprintf("Hantei generated tests for %s (preview; pass --apply to write):\n\n", $result['target_path']);
@@ -3930,9 +3956,15 @@ final readonly class KongoCli
     }
 
     /** @return array{0: int, 1: string} */
-    private function runOshieRepl(OshieTutor $oshie, ProjectContext $context, ?float $maxCostUsd = null): array
-    {
+    private function runOshieRepl(
+        OshieTutor $oshie,
+        ProjectContext $context,
+        ?float $maxCostUsd = null,
+        ?AiClient $ai = null,
+        ?bool $strictRedaction = null,
+    ): array {
         fwrite(STDOUT, "Oshie Interactive AI Tutor — type a question, /lessons, /graph, /reset, or /exit\n");
+        fwrite(STDOUT, CompanionPrivacyNotice::banner($ai, $strictRedaction) . "\n");
         $history = [];
         $writer = $this->resolveStreamWriter();
 
@@ -3976,6 +4008,7 @@ final readonly class KongoCli
                     $writer($delta);
                 },
                 maxCostUsd: $maxCostUsd,
+                strictRedaction: $strictRedaction,
             );
             $history = $turn['history'];
             if (!$streamed) {
@@ -4051,12 +4084,14 @@ Inspection, Editor & Production:
   mcp [--app=path]                                      Run read-only 26-tool Model Context Protocol (MCP) stdio server
   version                                               Show Kongono & PHP version
 
-Optional AI Companions & Evals (per-companion routing: KONGONO_{OSHIE,CHIE,HANTEI}_MODEL, cap: KONGONO_AI_MAX_COST_USD):
+Optional AI Companions & Evals (100% optional, zero telemetry — see docs/ai-threat-model.md):
+  Privacy locks: KONGONO_AI_LOCAL_ONLY=1 (Ollama only), KONGONO_AI_DISABLED=1 (off), KONGONO_AI_REDACT_STRICT=1 (PII/internal URLs)
+  Routing & cap: KONGONO_{OSHIE,CHIE,HANTEI}_MODEL, KONGONO_AI_MAX_COST_USD — pass --dry-run-payload to inspect before sending
   oshie --lessons / --lesson <id> / --exercises / --exercise <id> / --progress
-  oshie --interactive / oshie "<question>" [--stream]   Interactive AI tutor (offline v1.20 RAG + live streaming)
-  chie "<what to build>" [--interactive] [--apply --verify] [--continue]
-  hantei check / debug "<err>" [--stream] / fix [--apply --verify] / review [--base=main --format=sarif]
-  hantei watch [--log=file] [--queue=default] / history / queue-failed / generate-tests <file> [--apply]
+  oshie --interactive / oshie "<question>" [--stream] [--dry-run-payload] [--strict-redact]
+  chie "<what to build>" [--interactive] [--apply --verify] [--continue] [--dry-run-payload] [--strict-redact]
+  hantei check / debug "<err>" [--stream] [--dry-run-payload] [--strict-redact] / fix [--apply --verify] / review [--base=main --format=sarif --dry-run-payload]
+  hantei watch [--log=file] [--queue=default] / history / queue-failed / generate-tests <file> [--apply] [--strict-redact]
   eval [--redteam|--companions|--agent-bench] [--live] [--export-jsonl=file] [--json]
 
 TEXT;

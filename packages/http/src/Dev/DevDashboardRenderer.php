@@ -392,6 +392,16 @@ final class DevDashboardRenderer
               <span class="sub" id="aiPaneHint">Interactive Kongono tutor grounded in your live app</span>
             </div>
 
+            <div class="ai-privacy-banner" role="note" aria-label="AI Companions Privacy Disclaimer">
+              <div class="ai-privacy-title">100% Optional &middot; Zero Background Telemetry &middot; Local-First Privacy</div>
+              <p class="ai-privacy-text">
+                <strong>Oshie, Chie, and Hantei are completely optional.</strong> Nothing is ever sent automatically or stored by Kongono.
+                Built-in Oshie lessons work offline with zero API key. If you invoke a cloud provider (<code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code>),
+                scrubbed source/routes, DB schema metadata (<strong>never row data</strong>), and error context are sent under <em>your</em> provider&rsquo;s API terms while <code>.env</code>, private keys, credentials, and tokens are blocked &amp; redacted.
+                To keep 100% of data on your machine, use local <strong>Ollama</strong> with <code>KONGONO_AI_LOCAL_ONLY=1</code>, enable <code>KONGONO_AI_REDACT_STRICT=1</code> to also mask PII &amp; internal URLs, preview exact payloads via <code>--dry-run-payload</code>, or disable companions completely with <code>KONGONO_AI_DISABLED=1</code> (see <code>docs/ai-threat-model.md</code>).
+              </p>
+            </div>
+
             <div class="ai-pane active" id="aiPane-oshie">
               <div class="toolbar">
                 <select id="oshieLesson" class="btn">
@@ -412,7 +422,7 @@ final class DevDashboardRenderer
                 <input id="oshieInput" class="ai-input" type="text" placeholder="Ask Oshie anything about your Kongono app...">
                 <button type="button" class="btn btn-primary" id="oshieSend">Ask Oshie</button>
               </div>
-              <pre id="oshieOut">Pick a lesson or ask a question to study Kongono right inside Dev Studio.</pre>
+              <pre id="oshieOut">Pick an offline lesson (zero AI key needed) or ask a question using your configured local Ollama or cloud AI provider.</pre>
             </div>
 
             <div class="ai-pane" id="aiPane-chie">
@@ -420,7 +430,7 @@ final class DevDashboardRenderer
                 <input id="chieInput" class="ai-input" type="text" placeholder="Describe what to build (e.g. Add a /api/stats endpoint)...">
                 <button type="button" class="btn btn-primary" id="chieSend">Preview Diff with Chie</button>
               </div>
-              <pre id="chieOut">Chie previews unified diffs against your live ApplicationGraph without modifying disk from the browser. Run `kongo chie "..." --apply` in your terminal to write approved changes.</pre>
+              <pre id="chieOut">Chie previews secret-scrubbed unified diffs against your live ApplicationGraph without modifying disk from the browser. Run `kongo chie "..." --dry-run-payload` to audit outbound context or `--apply` in your terminal to write approved changes.</pre>
             </div>
 
             <div class="ai-pane" id="aiPane-hantei">
@@ -428,7 +438,7 @@ final class DevDashboardRenderer
                 <input id="hanteiInput" class="ai-input" type="text" placeholder="Paste an error message or KGN-* diagnostic code...">
                 <button type="button" class="btn btn-primary" id="hanteiSend">Diagnose with Hantei</button>
               </div>
-              <pre id="hanteiOut">Hantei automatically scrubs secrets before diagnosing errors against your ApplicationGraph.</pre>
+              <pre id="hanteiOut">Hantei automatically blocks .env/key files, queries DB schema metadata only (zero row data), and scrubs secrets before diagnosing errors. Use `KONGONO_AI_REDACT_STRICT=1` to also mask free-text PII and internal URLs.</pre>
             </div>
 
             <div class="ai-pane" id="aiPane-mcp">
@@ -805,6 +815,10 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 7px
 .schema-card { margin-bottom: 0; background: var(--bg); }
 .schema-table-name { font-weight: 600; margin-bottom: 0.45rem; }
 .ai-switcher-bar { border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; }
+.ai-privacy-banner { margin: 0.75rem 0 0.9rem; padding: 0.72rem 0.9rem; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--bg); }
+.ai-privacy-title { font-size: 0.75rem; font-weight: 600; color: var(--text); margin-bottom: 0.28rem; letter-spacing: 0.01em; }
+.ai-privacy-text { margin: 0; font-size: 0.77rem; line-height: 1.5; color: var(--text-2); }
+.ai-privacy-text strong { color: var(--text); }
 .ai-pane { display: none; }
 .ai-pane.active { display: block; }
 .try-form-row { display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }

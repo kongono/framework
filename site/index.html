@@ -281,23 +281,23 @@ DatabaseTestHelper::inRollbackTransaction($db, function () use ($app, $admin): v
           <div class="card">
             <div class="card-companion">
               <img class="companion-ico" src="assets/companions/oshie.svg" width="30" height="30" alt="Oshie icon">
-              <span class="tag">Oshie (教え) &middot; Learn</span>
+              <span class="tag">Oshie (教え) &middot; Optional Tutor</span>
             </div>
             <h3>Interactive AI Tutor &amp; Grader</h3>
-            <p>13 built-in lessons + 6 verifiable hands-on exercises (<code>kongo oshie --exercise</code>), offline v1.20 RAG retrieval, live CLI &amp; SSE streaming, <code>AGENTS.md</code> grounding, and live <code>DevInspector</code> trace awareness.</p>
+            <p>13 built-in offline lessons + 6 verifiable hands-on exercises (<code>kongo oshie --exercise</code>) with zero API key needed, plus optional local Ollama or cloud streaming Q&amp;A grounded in <code>AGENTS.md</code> and live traces.</p>
           </div>
           <div class="card">
             <div class="card-companion">
               <img class="companion-ico" src="assets/companions/chie.svg" width="30" height="30" alt="Chie icon">
-              <span class="tag">Chie (知恵) &middot; Build</span>
+              <span class="tag">Chie (知恵) &middot; Optional Builder</span>
             </div>
             <h3>Self-Verifying AI Builder</h3>
-            <p>Inspects code, live DB schema &amp; v1.20 docs via <code>AgentPrincipal</code>, applies surgical patches (<code>action: "patch"</code>), supports <code>--interactive</code> diff approval and <code>--continue</code>, and auto-repairs across PHPStan + PHPUnit + audit gates.</p>
+            <p>Inspects secret-scrubbed code &amp; schema-only DB metadata (never row data) via <code>AgentPrincipal</code>, previews diffs before writing (<code>--interactive</code> / <code>--apply --verify</code>), and supports <code>--dry-run-payload</code> inspection.</p>
           </div>
           <div class="card">
             <div class="card-companion">
               <img class="companion-ico" src="assets/companions/hantei.svg" width="30" height="30" alt="Hantei icon">
-              <span class="tag">Hantei (判定) &middot; Debug &amp; Review</span>
+              <span class="tag">Hantei (判定) &middot; Optional Debugger</span>
             </div>
             <h3>AI Debugger, Watcher &amp; PR Reviewer</h3>
             <p>Tool-equipped root-cause diagnosis (CLI, <code>/_kongono</code> traces, <code>/_ops</code> DLQ jobs, <code>hantei watch</code>), closed-loop <code>hantei fix</code>, CI SARIF 2.1.0 <code>hantei review</code>, and PHPUnit 13 test generation — all secret-scrubbed.</p>
@@ -317,6 +317,16 @@ DatabaseTestHelper::inRollbackTransaction($db, function () use ($app, $admin): v
             <h3>Auth, Queues, Hybrid RAG &amp; SDKs</h3>
             <p><code>SessionAuth</code>, revocable PATs, Passkeys, TOTP, PostgreSQL <code>SKIP LOCKED</code> + Lua Redis queues, durable <code>Workflow</code>s, streaming S3/Local storage, FTS + <code>pgvector</code> Hybrid RRF, and TS/Swift/Kotlin/Dart SDK generation.</p>
           </div>
+        </div>
+
+        <div class="privacy-callout" role="note" aria-label="AI Companions Privacy Disclaimer">
+          <div class="privacy-callout-title">AI Triplets Privacy Disclaimer &middot; 100% Optional &middot; Zero Telemetry</div>
+          <p>
+            <strong>Oshie, Chie, and Hantei are completely optional.</strong> You never need an AI API key to build, test, or run Kongono apps, and Kongono never sends background telemetry.
+            When invoked, <code>.env</code>/key/DB files are hard-blocked, DB reads are <strong>schema-only (zero row data)</strong>, and secrets are redacted fail-closed.
+            Stay 100% offline with local <strong>Ollama</strong> (<code>KONGONO_AI_LOCAL_ONLY=1</code>), disable AI completely (<code>KONGONO_AI_DISABLED=1</code>), mask free-text PII &amp; internal URLs (<code>KONGONO_AI_REDACT_STRICT=1</code>), or inspect exact outbound JSON via <code>--dry-run-payload</code>.
+            Read the full <a href="docs.html#ai-companions">AI Threat Model &amp; Redaction Policy</a>.
+          </p>
         </div>
       </div>
     </section>

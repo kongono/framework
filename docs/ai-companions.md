@@ -1,21 +1,33 @@
 # Built-In AI Companions: Oshie, Chie & Hantei
 
-Kongono ships with three purpose-built AI companions powered by `kongono/ai` and grounded directly in your application's live `ApplicationGraph` and secret-scrubbed diagnostics.
+> **100% Optional · Zero Background Telemetry · Local-First Privacy**
+>
+> **Oshie**, **Chie**, and **Hantei** are completely optional — you never need an AI key to build, test, or run a Kongono app. Nothing is ever sent automatically or stored by Kongono.
+> - **Offline & 100% Local:** Oshie's lessons, graded exercises, and docs index work with zero AI key. Set `KONGONO_AI_PROVIDER=ollama` + `KONGONO_AI_LOCAL_ONLY=1` (`OLLAMA_HOST=http://127.0.0.1:11434`) to keep 100% of companion traffic on your own machine, or set `KONGONO_AI_DISABLED=1` to disable all AI calls fail-closed.
+> - **Automatic Data Boundaries:** `.env*`, private keys, credential files, and SQLite files are hard-blocked from reading; database inspection reads **schema metadata only (never row data)**; secrets/tokens/headers/DSN passwords are scrubbed fail-closed via `SecretScrubber`.
+> - **Strict PII/URL Redaction & Pre-Flight Audit:** Enable `KONGONO_AI_REDACT_STRICT=1` (or `--strict-redact`) to also mask unkeyed emails, phones, SSNs, Luhn-valid payment cards, and internal URLs/private IPs. Pass `--dry-run-payload` on `oshie`, `chie`, or `hantei` to inspect the exact scrubbed JSON locally before a single byte leaves your machine.
+> - **Cloud Provider Terms:** When you explicitly configure a cloud API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`), scrubbed source/schema/error context is sent directly to *your* provider under your provider's API retention/training terms. See the full **[AI Threat Model, Redaction Policy & Shared Responsibility](ai-threat-model.md)**.
+
+Kongono ships with three optional, purpose-built AI companions powered by `kongono/ai` and grounded directly in your application's live `ApplicationGraph` and secret-scrubbed diagnostics.
 
 ## Configuring an AI Provider
 
 Set **any one** of these environment variables (or place it in `.env`):
 
-| Provider | Environment Variable | Default Model |
-| --- | --- | --- |
-| OpenAI (or compatible) | `OPENAI_API_KEY` (+ optional `OPENAI_BASE_URL`) | `gpt-4.1-mini` |
-| Anthropic Claude | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
-| Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` |
-| Groq (OpenAI-compatible LPU) | `GROQ_API_KEY` (+ optional `GROQ_BASE_URL`) | `llama-3.3-70b-versatile` |
-| Local Ollama (free/offline) | `OLLAMA_HOST=http://127.0.0.1:11434` | `qwen2.5-coder:7b` |
+| Provider | Environment Variable | Default Model | Data Locality |
+| --- | --- | --- | --- |
+| Local Ollama (free/offline) | `OLLAMA_HOST=http://127.0.0.1:11434` | `qwen2.5-coder:7b` | **100% Local** (zero external egress) |
+| OpenAI (or compatible) | `OPENAI_API_KEY` (+ optional `OPENAI_BASE_URL`) | `gpt-4.1-mini` | Cloud API (your OpenAI terms) |
+| Anthropic Claude | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` | Cloud API (your Anthropic terms) |
+| Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` | Cloud API (your Google API terms) |
+| Groq (OpenAI-compatible LPU) | `GROQ_API_KEY` (+ optional `GROQ_BASE_URL`) | `llama-3.3-70b-versatile` | Cloud API (your Groq terms) |
 
-Optional overrides:
-- `KONGONO_AI_PROVIDER`, `KONGONO_AI_MODEL`, and `KONGONO_AI_FALLBACK_PROVIDERS` (e.g. `anthropic,openai,groq,ollama` — automatic retry on HTTP 429/5xx with ordered provider failover via `FallbackProvider`).
+Privacy & governance overrides:
+- **`KONGONO_AI_DISABLED=1`** — Hard-disables all `AiClient` calls fail-closed.
+- **`KONGONO_AI_LOCAL_ONLY=1`** — Hard-blocks all cloud providers (including `FallbackProvider` chains) and requires a loopback `OLLAMA_HOST` (`127.0.0.1`, `localhost`, or `::1`).
+- **`KONGONO_AI_REDACT_STRICT=1`** (or `--strict-redact` CLI flag) — Upgrades `SecretScrubber` to also redact unkeyed emails, phone numbers, US SSNs, Luhn-valid payment cards, internal hostnames (`.internal`, `.corp`, `.local`, `.svc.cluster.local`, etc.), and RFC-1918/metadata private IPs.
+- **`--dry-run-payload`** — Available on `kongo oshie`, `kongo chie`, `kongo hantei debug`, and `kongo hantei review`; prints the exact scrubbed JSON payload locally with zero network traffic.
+- `KONGONO_AI_PROVIDER`, `KONGONO_AI_MODEL`, and `KONGONO_AI_FALLBACK_PROVIDERS` (e.g. `anthropic,openai,groq,ollama` — automatic retry on HTTP 429/5xx with ordered provider failover via `FallbackProvider`). Setting `KONGONO_AI_PROVIDER=ollama` intentionally disables automatic cloud failover.
 - Per-companion routing: `KONGONO_OSHIE_PROVIDER` / `KONGONO_OSHIE_MODEL`, `KONGONO_CHIE_PROVIDER` / `KONGONO_CHIE_MODEL`, and `KONGONO_HANTEI_PROVIDER` / `KONGONO_HANTEI_MODEL`.
 - **`KONGONO_AI_MAX_COST_USD`** (hard per-invocation USD budget cap enforced fail-closed; every companion prints live token, latency, and estimated USD telemetry, showing `$0.00 (local)` for Ollama).
 

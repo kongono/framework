@@ -80,7 +80,7 @@ final readonly class DevStudioCompanions
                 $ai = $tryAi('chie');
                 if (null === $ai) {
                     return [
-                        'summary' => 'Chie preview requires an AI provider. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST in .env.',
+                        'summary' => trim(CompanionPrivacyNotice::missingProviderMessage('Chie preview')),
                         'diffs' => [],
                         'apply_command' => sprintf('php vendor/bin/kongo chie %s --apply --verify', escapeshellarg($instruction)),
                     ];
